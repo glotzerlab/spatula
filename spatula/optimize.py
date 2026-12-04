@@ -6,10 +6,20 @@
 from importlib.resources import as_file, files
 
 import numpy as np
+import rowan
 import scipy as sp
 from scipy.spatial.transform import Rotation
 
-from . import _spatula_nb
+from . import _spatula_nb, representations
+
+
+def _supports_s2_mesh(operators):
+    # The S2 mesh aligns the sampled axis to z. A quarter-turn about z only commutes
+    # with matrices that commute with all z rotations (and therefore are safe to use S2)
+    quarter_turn = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])
+    operators = np.asarray(operators)
+    return np.allclose(operators @ quarter_turn, quarter_turn @ operators)
+
 
 """The Golden ratio, 1.61803398875..."""
 GOLDEN_RATIO = (1 + np.sqrt(5)) / 2
@@ -58,9 +68,10 @@ def _quaternion_fibonacci_lattice(n):
     return result.T
 
 
-# Only here for typing/documentation purposes.
 class Optimizer:
     """Base class for optimizers."""
+
+    _uses_s2_mesh = False
 
 
 class RandomSearch(Optimizer):
@@ -214,6 +225,49 @@ class Mesh(Optimizer):
         return cls(points)
 
     @classmethod
+    def for_point_group(cls, symmetry: str, n_samples=150):
+        r"""Choose a Fibonacci mesh for a single point group.
+
+        Use an :math:`S^2` mesh if every operator commutes with rotations about the
+        canonical z-axis. Otherwise, use an :math:`SO(3)` mesh. ``n_samples`` is the
+        number of candidates in either mesh.
+        """
+        if n_samples < 1:
+            raise ValueError("n_samples must be positive.")
+        operators = representations.CartesianRepMatrix(symmetry).matrices
+        if _supports_s2_mesh(operators):
+            return cls.from_s2_lattice(n_axes=n_samples)
+        return cls.from_lattice(n_rotations=n_samples)
+
+    @classmethod
+    def from_s2_lattice(cls, n_axes=150):
+        r"""Sample axes on a spherical Fibonacci lattice.
+
+        Each candidate rotation takes one of the ``n_axes`` sampled axes to the z axis.
+        This mesh is suitable for groups such as :math:`C_n`, whose score is invariant
+        to rotations about that axis. :class:`~spatula.PGOP` warns when a requested
+        group is sensitive to this twist.
+        """
+        if n_axes < 1:
+            raise ValueError("n_axes must be positive.")
+        if n_axes == 1:
+            quaternions = [[1.0, 0.0, 0.0, 0.0]]
+        else:
+            axes = _spherical_fibonacci_lattice(n_axes).T
+            south = axes[:, 2] < 0
+            targets = np.broadcast_to([0.0, 0.0, 1.0], axes.shape).copy()
+            targets[south, 2] = -1.0
+            # Align to the nearer pole to avoid Rowan's near-antiparallel tolerance.
+            quaternions = rowan.vector_vector_rotation(axes, targets)
+            quaternions[south] = rowan.multiply(
+                [0.0, 1.0, 0.0, 0.0], quaternions[south]
+            )
+            quaternions[0] = [1.0, 0.0, 0.0, 0.0]
+        mesh = cls(quaternions)
+        mesh._uses_s2_mesh = True
+        return mesh
+
+    @classmethod
     def from_lattice(cls, n_rotations=150):
         r"""Create a Mesh optimizer that tests rotations on a Fibonacci lattice.
 
@@ -312,6 +366,7 @@ class Union(Optimizer):
         instance._cpp = _spatula_nb.Union.with_step_gradient_descent(
             optimizer._cpp, max_iter, initial_jump, learning_rate, tol
         )
+        instance._uses_s2_mesh = getattr(optimizer, "_uses_s2_mesh", False)
         return instance
 
 

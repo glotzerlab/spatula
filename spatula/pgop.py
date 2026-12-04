@@ -7,11 +7,13 @@ Provides the `PGOP` and `BOOSOP` class which computes the point group symmetry f
 particle's neighborhood or its local bond orientation order diagram.
 """
 
+import warnings
+
 import numpy as np
 
 import spatula._spatula_nb
 
-from . import freud, representations
+from . import freud, optimize, representations
 from .boosop import _get_neighbors
 
 
@@ -56,6 +58,8 @@ class PGOP:
             once up front. The orientation comes from
             ``NoOptimization(orientation=...)`` in ``[w, x, y, z]`` convention
             and is normalized internally.
+            An :math:`S^2` mesh emits a warning if any requested group is
+            sensitive to twist about the mesh's canonical z-axis.
         mode : str, optional
             The mode to use for the computation. Either "full" or "boo". Defaults to
             "full". "full" computes the full point group symmetry order parameter (PGOP)
@@ -97,8 +101,12 @@ class PGOP:
         # computing the PGOP
         self._optimizer = optimizer
         matrices = []
+        check_s2_mesh = getattr(optimizer, "_uses_s2_mesh", False)
+        incompatible_groups = []
         for point_group in self._symmetries:
             pg = representations.CartesianRepMatrix(point_group)
+            if check_s2_mesh and not optimize._supports_s2_mesh(pg.matrices):
+                incompatible_groups.append(point_group)
             # skips E operator if group is not C1
             if point_group == "C1":
                 matrices.append(pg.condensed_matrices.astype(np.float32))
@@ -111,6 +119,15 @@ class PGOP:
         else:
             msg = f"Mode '{mode}' is not valid (valid params: {{'full', 'boo'}})"
             raise ValueError(msg)
+        if incompatible_groups:
+            groups = ", ".join(incompatible_groups)
+            warnings.warn(
+                f"The S² mesh may miss orientations for {groups} because their "
+                "operators depend on twists about the z-axis. "
+                "Use Mesh.from_lattice() to sample the full orientation space.",
+                UserWarning,
+                stacklevel=2,
+            )
         self._mode = mode
         self._compute_per_operator = compute_per_operator_values_for_final_orientation
         self._cpp = spatula._spatula_nb.PGOP(
