@@ -1694,6 +1694,46 @@ def test_pgop_rejects_unknown_metric():
         spatula.PGOP(["Oh"], OPTIMIZER, metric="invalid")
 
 
+def test_pgop_rejects_unknown_backend():
+    with pytest.raises(ValueError, match="Backend"):
+        spatula.PGOP(["Oh"], OPTIMIZER, backend="invalid")
+
+
+@pytest.mark.parametrize("mode", ["full", "boo"])
+def test_backend_scalar_matches_simd(mode):
+    """The scalar and SIMD backends must agree on a perfect crystal."""
+    box, points = crystals_dict["sc"]
+    qargs = {"exclude_ii": True, "mode": "ball", "r_max": crystal_cutoffs["sc"]}
+    nlist = freud.locality.AABBQuery(box, points).query(points, qargs).toNeighborList()
+
+    op_simd = spatula.PGOP(["Oh"], OPTIMIZER, mode=mode, backend="SIMD")
+    op_simd.compute((box, points), 0.1, nlist)
+    op_scalar = spatula.PGOP(["Oh"], OPTIMIZER, mode=mode, backend="scalar")
+    op_scalar.compute((box, points), 0.1, nlist)
+
+    np.testing.assert_allclose(op_scalar.order, 1.0, rtol=RTOL)
+    np.testing.assert_allclose(op_simd.order, 1.0, rtol=RTOL)
+    np.testing.assert_allclose(op_scalar.order, op_simd.order, rtol=1e-5, atol=1e-7)
+
+
+def test_backend_scalar_matches_simd_noisy_crystal():
+    """Perturbed neighbors give nonzero mismatch values."""
+    rng = np.random.default_rng(42)
+    box, points = crystals_dict["sc"]
+    points = points + rng.normal(scale=0.02, size=points.shape)
+    qargs = {"exclude_ii": True, "mode": "ball", "r_max": crystal_cutoffs["sc"]}
+    nlist = freud.locality.AABBQuery(box, points).query(points, qargs).toNeighborList()
+
+    orders = []
+    for backend in ("SIMD", "scalar"):
+        op = spatula.PGOP(["Oh"], OPTIMIZER, backend=backend)
+        op.compute((box, points), 0.1, nlist)
+        orders.append(op.order)
+
+    assert not np.allclose(orders[0], 1.0, rtol=RTOL)
+    np.testing.assert_allclose(orders[0], orders[1], rtol=1e-4, atol=1e-6)
+
+
 @pytest.mark.parametrize("mode", MODES)
 def test_bcc_with_multiple_correct_symmetries(mode):
     qargs = {"exclude_ii": True, "mode": "ball", "r_max": crystal_cutoffs["bcc"]}
