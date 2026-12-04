@@ -14,7 +14,7 @@ from . import _spatula_nb, representations
 
 
 def _supports_s2_mesh(operators):
-    # The S² mesh aligns the sampled axis to z. A quarter-turn about z only commutes
+    # The S2 mesh aligns the sampled axis to z. A quarter-turn about z only commutes
     # with matrices that commute with all z rotations (and therefore are safe to use S2)
     quarter_turn = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])
     operators = np.asarray(operators)
