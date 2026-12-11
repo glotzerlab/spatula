@@ -2,6 +2,8 @@
 # Part of spatula, released under the BSD 3-Clause License.
 
 
+import warnings
+
 import coxeter
 import freud
 import numpy as np
@@ -1389,6 +1391,30 @@ METHODS_DICT = {}
 OPTIMIZER = spatula.optimize.Union.with_step_gradient_descent(
     spatula.optimize.Mesh.from_grid(), max_iter=MAX_ITER, learning_rate=LEARN
 )
+# Cyclic optimization is more efficient, so we need fewer axes
+CYCLIC_OPTIMIZER_AXES = 4096
+CYCLIC_OPTIMIZER = spatula.optimize.Mesh.from_s2_lattice(n_axes=CYCLIC_OPTIMIZER_AXES)
+
+
+@pytest.mark.parametrize("refine", [False, True])
+def test_s2_mesh_warns_for_incompatible_groups(refine):
+    optimizer = spatula.optimize.Mesh.from_s2_lattice(n_axes=1)
+    if refine:
+        optimizer = spatula.optimize.Union.with_step_gradient_descent(optimizer)
+    with pytest.warns(UserWarning, match=r"for C4v, Cs because") as recorded:
+        spatula.PGOP(["C3", "C3h", "S4", "C4v", "Cs"], optimizer)
+    assert len(recorded) == 1
+
+
+def test_mesh_for_point_group_selects_compatible_search():
+    cyclic = spatula.optimize.Mesh.for_point_group("C3", n_samples=8)
+    vertical_mirrors = spatula.optimize.Mesh.for_point_group("C4v", n_samples=8)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        spatula.PGOP(["C3"], cyclic)
+        spatula.PGOP(["C4v"], vertical_mirrors)
+    with pytest.warns(UserWarning, match=r"for C4v because"):
+        spatula.PGOP(["C4v"], cyclic)
 
 
 def get_shape_sys_nlist(vertices):
@@ -1492,6 +1518,16 @@ def compute_pgop_polyhedron(
     """
     vertices = np.asarray(vertices)
     system, nlist = get_shape_sys_nlist(vertices)
+    if len(symmetry) == 1 and symmetry[0][:1] == "C" and symmetry[0][1:].isdigit():
+        return compute_op_result(
+            symmetry,
+            CYCLIC_OPTIMIZER,
+            optype,
+            system,
+            nlist,
+            sigma,
+            query_points=np.zeros((1, 3)),
+        )
     op_compute = compute_op_result(
         symmetry, OPTIMIZER, optype, system, nlist, sigma, query_points=np.zeros((1, 3))
     )
