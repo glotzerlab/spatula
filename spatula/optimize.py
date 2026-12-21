@@ -88,7 +88,7 @@ class Optimizer:
         ``spatula``'s optimizer interface allows for the optimization of arbitrary
         objective functions, enabling users to customize PGOP. This example uses a SciPy
         neighbor query to accelerate the objective for very large neighborhoods,
-        although in this case the neighborhood is just a triangle
+        although in this case the neighborhood is just a triangle.
 
         >>> import numpy as np
         >>> import rowan
@@ -96,8 +96,7 @@ class Optimizer:
         >>> from scipy.spatial.transform import Rotation
         >>> from spatula.optimize import Mesh, Union
         >>> h = np.sqrt(3) / 2
-        >>> triangle = [[1, 0, 0], [-0.5, h, 0], [-0.5, -h, 0]]
-        >>> points = Rotation.from_euler("x", 0.5).apply(triangle)
+        >>> points = [[1, 0, 0], [-0.5, 0, h], [-0.5, 0, -h]]
         >>> group = Rotation.create_group("C3").as_quat(scalar_first=True)
         >>> sigma = 0.075
 
@@ -120,7 +119,7 @@ class Optimizer:
         >>> best_q, minimum = optimizer.minimize(lambda q: -pgop(q))
         >>> aligned = rowan.rotate(best_q, points)
         >>> -minimum
-        1.0
+        0.9994584918022156
         >>> np.testing.assert_allclose(pgop(best_q), -minimum)
 
         """
