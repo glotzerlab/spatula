@@ -83,6 +83,46 @@ class Optimizer:
         value : float
             The objective value at that orientation, stored in single precision.
 
+        Examples
+        --------
+        ``spatula``'s optimizer interface allows for the optimization of arbitrary
+        objective functions, enabling users to customize PGOP. This example uses a SciPy
+        neighbor query to accelerate the objective for very large neighborhoods,
+        although in this case the neighborhood is just a triangle
+
+        >>> import numpy as np
+        >>> import rowan
+        >>> from scipy.spatial import KDTree
+        >>> from scipy.spatial.transform import Rotation
+        >>> from spatula.optimize import Mesh, Union
+        >>> h = np.sqrt(3) / 2
+        >>> triangle = [[1, 0, 0], [-0.5, h, 0], [-0.5, -h, 0]]
+        >>> points = Rotation.from_euler("x", 0.5).apply(triangle)
+        >>> group = Rotation.create_group("C3").as_quat(scalar_first=True)
+        >>> sigma = 0.075
+
+        For each nonidentity operation, match every transformed point to its nearest
+        neighbor in the rotated triangle and average the overlaps.
+
+        >>> def pgop(q):
+        ...     rotated = rowan.rotate(q, points)
+        ...     tree = KDTree(rotated)
+        ...     overlaps = []
+        ...     for op in group[1:]:
+        ...         transformed = rowan.rotate(op, rotated)
+        ...         distances, _ = tree.query(transformed)
+        ...         overlaps.append(np.exp(-distances**2 / (8 * sigma**2)))
+        ...     return np.mean(overlaps)
+
+        Search a mesh of 100 orientations, then refine the best quaternion:
+
+        >>> optimizer = Union.with_step_gradient_descent(Mesh.from_lattice(100))
+        >>> best_q, minimum = optimizer.minimize(lambda q: -pgop(q))
+        >>> aligned = rowan.rotate(best_q, points)
+        >>> -minimum
+        1.0
+        >>> np.testing.assert_allclose(pgop(best_q), -minimum)
+
         """
         optimizer = self._cpp.clone()
         if optimizer.terminate:
