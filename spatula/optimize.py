@@ -1,8 +1,9 @@
 # Copyright (c) 2021-2026 The Regents of the University of Michigan
 # Part of spatula, released under the BSD 3-Clause License.
 
-"""Classes to optimize over SO(3) for `spatula.PGOP`."""
+"""Optimize over SO(3) for symmetry analysis and Python objective functions."""
 
+from collections.abc import Callable
 from importlib.resources import as_file, files
 
 import numpy as np
@@ -58,9 +59,43 @@ def _quaternion_fibonacci_lattice(n):
     return result.T
 
 
-# Only here for typing/documentation purposes.
 class Optimizer:
     """Base class for optimizers."""
+
+    def minimize(
+        self, objective: Callable[[np.ndarray], float]
+    ) -> tuple[np.ndarray, float]:
+        """Minimize a Python objective over rotations.
+
+        Each call starts a fresh search with this optimizer's settings. To maximize a
+        score such as PGOP, return its negative.
+
+        Parameters
+        ----------
+        objective : callable
+            Called with a unit quaternion of shape ``(4,)`` in ``[w, x, y, z]`` order.
+            Return a finite scalar measuring the value of the objective.
+
+        Returns
+        -------
+        orientation : numpy.ndarray
+            The best quaternion found, in ``[w, x, y, z]`` order.
+        value : float
+            The objective value at that orientation.
+        """
+        optimizer = self._cpp.clone()
+        if optimizer.terminate:
+            raise ValueError("The optimizer has no rotations to evaluate.")
+
+        while not optimizer.terminate:
+            orientation = np.asarray(optimizer.next_point())
+            value = float(objective(orientation))
+            if not np.isfinite(value):
+                raise ValueError("The objective must return a finite scalar.")
+            optimizer.record_objective(value)
+
+        orientation, value = optimizer.get_optimum()
+        return np.asarray(orientation), value
 
 
 class RandomSearch(Optimizer):
