@@ -22,10 +22,29 @@ namespace nb = nanobind;
 using namespace nb::literals;
 
 namespace spatula { namespace optimize {
+inline nb::tuple quaternion_tuple(const data::Vec3& point)
+{
+    const data::Quaternion q(point);
+    return nb::make_tuple(q.w, q.x, q.y, q.z);
+}
+
 void export_optimize(nb::module_& m)
 {
     nb::class_<Optimizer>(m, "Optimizer")
+        .def("clone", &Optimizer::clone)
+        .def("next_point",
+             [](Optimizer& opt) {
+                 if (opt.terminate()) {
+                     throw nb::stop_iteration();
+                 }
+                 return quaternion_tuple(opt.next_point());
+             })
         .def("record_objective", &Optimizer::record_objective)
+        .def("get_optimum",
+             [](const Optimizer& opt) {
+                 const auto [point, value] = opt.get_optimum();
+                 return nb::make_tuple(quaternion_tuple(point), value);
+             })
         .def_prop_ro("terminate", &Optimizer::terminate)
         .def_prop_ro("count", &Optimizer::getCount);
 

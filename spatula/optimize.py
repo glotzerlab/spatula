@@ -1,8 +1,9 @@
 # Copyright (c) 2021-2026 The Regents of the University of Michigan
 # Part of spatula, released under the BSD 3-Clause License.
 
-"""Classes to optimize over SO(3) for `spatula.PGOP`."""
+"""Optimize over SO(3) for symmetry analysis and Python objective functions."""
 
+from collections.abc import Callable
 from importlib.resources import as_file, files
 
 import numpy as np
@@ -58,9 +59,87 @@ def _quaternion_fibonacci_lattice(n):
     return result.T
 
 
-# Only here for typing/documentation purposes.
 class Optimizer:
     """Base class for optimizers."""
+
+    def minimize(
+        self, objective: Callable[[np.ndarray], float]
+    ) -> tuple[np.ndarray, float]:
+        """Minimize a Python objective over rotations.
+
+        Each call starts a fresh search with this optimizer's settings. To maximize a
+        score such as PGOP, return its negative.
+
+        Parameters
+        ----------
+        objective : callable
+            Called with a unit quaternion of shape ``(4,)`` in ``[w, x, y, z]`` order.
+            Return a finite scalar measuring the value of the objective.
+
+        Returns
+        -------
+        orientation : numpy.ndarray
+            The best quaternion found, in ``[w, x, y, z]`` order.
+        value : float
+            The objective value at that orientation, stored in single precision.
+
+        Examples
+        --------
+        ``spatula``'s optimizer interface allows for the optimization of arbitrary
+        objective functions, enabling users to customize PGOP. This example uses a SciPy
+        neighbor query to accelerate the objective for very large neighborhoods,
+        although in this case the neighborhood is just a triangle.
+
+        >>> import numpy as np
+        >>> import rowan
+        >>> from scipy.spatial import KDTree
+        >>> from scipy.spatial.transform import Rotation
+        >>> from spatula.optimize import Mesh, Union
+        >>> h = np.sqrt(3) / 2
+        >>> points = [[1, 0, 0], [-0.5, 0, h], [-0.5, 0, -h]]
+        >>> group = Rotation.create_group("C3").as_quat(scalar_first=True)
+        >>> sigma = 0.075
+
+        For each nonidentity operation, match every transformed point to its nearest
+        neighbor in the rotated triangle and average the overlaps.
+
+        >>> def pgop(q):
+        ...     rotated = rowan.rotate(q, points)
+        ...     tree = KDTree(rotated)
+        ...     overlaps = []
+        ...     for op in group[1:]:
+        ...         transformed = rowan.rotate(op, rotated)
+        ...         distances, _ = tree.query(transformed)
+        ...         overlaps.append(np.exp(-distances**2 / (8 * sigma**2)))
+        ...     return np.mean(overlaps)
+
+        Search a mesh of 100 orientations, then refine the best quaternion:
+
+        >>> optimizer = Union.with_step_gradient_descent(Mesh.from_lattice(100))
+        >>> best_q, minimum = optimizer.minimize(lambda q: -pgop(q))
+        >>> aligned = rowan.rotate(best_q, points)
+        >>> -minimum
+        0.9994584918022156
+        >>> np.testing.assert_allclose(pgop(best_q), -minimum)
+
+        """
+        optimizer = self._cpp.clone()
+        if optimizer.terminate:
+            raise ValueError("The optimizer has no rotations to evaluate.")
+
+        # The native optimizer reserves the largest float32 for an unset minimum.
+        limit = float(np.finfo(np.float32).max)
+        while not optimizer.terminate:
+            orientation = np.asarray(optimizer.next_point())
+            value = float(objective(orientation))
+            if not -limit <= value < limit:
+                raise ValueError(
+                    "The objective must return a finite scalar in float32 range."
+                )
+            optimizer.record_objective(value)
+
+        orientation, value = optimizer.get_optimum()
+        return np.asarray(orientation), value
 
 
 class RandomSearch(Optimizer):
