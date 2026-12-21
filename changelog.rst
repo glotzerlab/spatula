@@ -13,6 +13,7 @@ Change Log
 
 *Added*
 
+* Added ``Optimizer.minimize`` to minimize Python objective functions over unit quaternions.
 * Introduced Hillinger distance as an order option which obeys triangle inequality.
 
 *Fixed*
