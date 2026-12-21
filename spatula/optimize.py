@@ -81,17 +81,22 @@ class Optimizer:
         orientation : numpy.ndarray
             The best quaternion found, in ``[w, x, y, z]`` order.
         value : float
-            The objective value at that orientation.
+            The objective value at that orientation, stored in single precision.
+
         """
         optimizer = self._cpp.clone()
         if optimizer.terminate:
             raise ValueError("The optimizer has no rotations to evaluate.")
 
+        # The native optimizer reserves the largest float32 for an unset minimum.
+        limit = float(np.finfo(np.float32).max)
         while not optimizer.terminate:
             orientation = np.asarray(optimizer.next_point())
             value = float(objective(orientation))
-            if not np.isfinite(value):
-                raise ValueError("The objective must return a finite scalar.")
+            if not -limit <= value < limit:
+                raise ValueError(
+                    "The objective must return a finite scalar in float32 range."
+                )
             optimizer.record_objective(value)
 
         orientation, value = optimizer.get_optimum()
