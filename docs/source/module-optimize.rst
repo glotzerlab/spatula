@@ -9,6 +9,7 @@ spatula.optimize
     Mesh
     NoOptimization
     Optimizer
+    Optimizer.minimize
     RandomSearch
     StepGradientDescent
     Union
